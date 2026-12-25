@@ -1,0 +1,110 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Print Apocalypse · Browser check</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:20px;max-width:1180px;background:#080e19;color:#eff8ff;font:16px/1.5 system-ui}h1{margin:6px 0;font-size:clamp(23px,4vw,36px)}p{color:#adc3dd;margin:8px 0}strong{color:#54e6ff}button{color:#e5f6ff;background:#15273d;border:1px solid #416180;border-radius:9px;padding:10px;font-weight:bold;cursor:pointer}button:disabled{opacity:.55}button[aria-pressed=true]{color:#091729;background:#54e6ff}nav{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}#log{background:#121e32;padding:12px 16px;border-radius:10px;margin:16px 0;overflow-wrap:anywhere}.ok{color:#67efbf}.bad{color:#ff997e}iframe{display:block;transform-origin:top left;border:0;background:#080e19}#view{overflow:hidden;margin:auto;outline:1px solid #314663}small{color:#adc3dd}#status{font-weight:bold}
+</style>
+<strong>PRINT APOCALYPSE / v0.12</strong>
+<h1>Browser check</h1>
+<p id="status" role="status">Starting… If this message stays here, download the file and open it directly in a browser with JavaScript enabled.</p>
+<div id="log" aria-live="polite"></div>
+<nav><button id="restart" disabled onclick="run()">Run again</button><button id="export" disabled onclick="downloadReport()">Save report</button></nav>
+<p>The test runs offline on a temporary game. After it finishes, use the previews to look for cut-off text or overlapping buttons. The frames simulate screen sizes in this browser.</p>
+<nav id="tabs"></nav><div id="view"></div>
+<script>
+const game=@@GAME@@;
+const sizes=[[390,844,'Phone'],[820,1000,'Tablet'],[1440,900,'Desktop']];
+const get=id=>document.getElementById(id);
+let logs=[],active=0,frame;
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+function fit(){
+ if(!frame)return;
+ const [w,h]=sizes[active],scale=Math.min(1,(document.body.clientWidth-42)/w);
+ frame.style.transform='scale('+scale+')';get('view').style.width=w*scale+'px';get('view').style.height=h*scale+'px'
+}
+window.addEventListener('resize',fit);
+async function preview(i){
+ active=i;
+ const [w,h]=sizes[i];
+ [...get('tabs').children].forEach((el,k)=>el.setAttribute('aria-pressed',String(k===i)));
+ const f=document.createElement('iframe');frame=f;
+ f.title=sizes[i][2]+' game preview';f.width=w;f.height=h;
+ const loaded=new Promise(res=>f.onload=res);
+ f.srcdoc=game;get('view').replaceChildren(f);fit();
+ await Promise.race([loaded,wait(5000)]);await wait(80);
+ return f.contentDocument
+}
+function assert(test,msg){if(!test)throw Error(msg)}
+async function examine(i){
+ const d=await preview(i),q=s=>d.querySelector(s),all=s=>[...d.querySelectorAll(s)];
+ function click(s,k=0){const e=all(s)[k];assert(e&&e.getBoundingClientRect().width,'Missing control '+s);e.click()}
+ function layout(stage){
+  const limit=d.documentElement.clientWidth;
+  assert(limit>0&&d.documentElement.scrollWidth<=limit+2,stage+' · page wider than viewport');
+  for(const e of all('dialog[open],dialog[open] button,#panel button,header button,#rivals button,.metric,#scene svg')){
+   const r=e.getBoundingClientRect();if(!r.width)continue;
+   if(e.closest('nav'))continue;
+   assert(r.left>=-2&&r.right<=limit+2,stage+' · outside viewport '+(e.textContent||e.tagName).trim().slice(0,32));
+   if(e.matches('button,dialog[open]'))assert(e.scrollWidth<=e.clientWidth+3,stage+' · clipped content '+e.textContent.trim().slice(0,32))
+  }
+  assert(!d.defaultView.__problems.length,d.defaultView.__problems.join(' / '))
+ }
+ assert(q('#scene svg')?.getBoundingClientRect().height>50,'Factory failed to render');
+ assert(all('#rivals button').length===4,'Rival selection missing');layout('Welcome');
+ click('#rivals button',3);assert(q('#stats').textContent.includes('ECHO'),'Rival switch failed');
+ const paused=q('#scene .floorview').classList.contains('still');
+ click('#scene .motion');assert(q('#scene .floorview').classList.contains('still')!==paused,'Pause control failed');
+ click('#scene .motion');click('#enlarge');layout('Expanded floor');
+ assert(q('#inspection[open] svg').getBoundingClientRect().width>100,'Missing close-up');
+ q('#inspection').close();click('#forecast');layout('Forecast');q('#jobs').close();
+ click('#envelope');layout('Inbox');click('#mail .go');
+ click('.labbtn');for(let n=0;n<150&&!q('#lab .matrix');n++)await wait(100);
+ assert(q('#lab .matrix'),'Strategy lab timed out');click('.metricTabs button',2);assert(q('.selectedCell').textContent==='99','Trust value mismatch');
+ click('.explorer summary');assert(all('.trace').length===7,'Decision history missing');layout('Lab');
+ click('.stepper button',1);assert(q('#weekNum').value==='4','Week selection failed');q('#lab').close();
+ for(let j=0;j<7;j++){
+  const label='Day '+(j+1);
+  assert(all('.action').length===3,label+' · expected three replies');
+  if(q('.service'))click('.service');
+  layout(label);
+  click('.action',j%3);layout(label+' preview');assert(q('#draft .forecast b'),'Missing outcome preview');click('#draft .go');
+  assert(q('#panel').textContent.includes('Shift report'),label+' · missing report');
+  layout(label+' report');
+ if(j===0)assert(q('#scene .plunger')&&q('#scene .sheet'),'No active press');
+ if(j===3)assert(q('#scene .night'),'Night mode missing');
+  if(j===0){
+   const report=q('#panel').innerText;
+   click('#panel .row button');click('.action');click('#draft .go');
+   assert(report===q('#panel').innerText,'Replay changed result')
+  }
+  click('#panel .go');await wait(20)
+ }
+ layout('Closing');assert(q('.summaryStats')&&q('.insight'),'Missing end report');
+ if(q('#reviewBest')){click('#reviewBest');assert(!q('#time .go').disabled,'Missing best alternate');layout('Debrief');q('#time').close()}assert(!q('#scene .parcel'),'Conveyor still active');assert(q('#panel svg')&&all('#panel article').length===7,'Missing chart or final history');
+ const first=q('#stats').innerText;
+ click('#panel article button',2);layout('Time Machine');
+ click('#time .options button',0);layout('Alternative');
+ assert(!q('#time .go').disabled,'Alternate unavailable');click('#time .go');
+ assert(q('#stats').innerText!==first,'Switch failed');
+ click('#clock');assert(q('#time button[onclick="backToOriginal()"]'),'Missing original');
+ q('#time').close()
+}
+async function run(){
+ logs=[];get('log').replaceChildren();get('tabs').replaceChildren();get('restart').disabled=get('export').disabled=true;
+ let passed=0;
+ for(let i=0;i<sizes.length;i++){
+  const [w,h,name]=sizes[i],line=document.createElement('div'),label=name+' '+w+' × '+h;
+  get('status').textContent='Checking '+label+'…';get('log').append(line);
+  try{await examine(i);line.className='ok';line.textContent='PASS · '+label+' · seven shifts, replay, inbox, forecast, lab, previews, debrief, factory, motion, results and timeline switch';passed++}
+  catch(e){line.className='bad';line.textContent='CHECK · '+label+' · '+e.message}
+  logs.push(line.textContent)
+ }
+ get('status').textContent=passed+' of 3 automated checks passed. '+(passed===3?'Inspect the previews below.':'Save the report to share the details.');
+ sizes.forEach((s,i)=>{const b=document.createElement('button');b.textContent=s[2];b.onclick=()=>preview(i);get('tabs').append(b)});
+ get('restart').disabled=get('export').disabled=false;
+ await preview(innerWidth<680?0:2)
+}
+function downloadReport(){
+ const link=document.createElement('a');link.download='Print-Apocalypse-browser-report.txt';
+ link.href=URL.createObjectURL(new Blob([['Print Apocalypse v0.12',navigator.userAgent,...logs].join('\n')],{type:'text/plain'}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),3000)
+}
+run()
+</script></html>
